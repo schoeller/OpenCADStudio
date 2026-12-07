@@ -969,7 +969,7 @@ mod tests {
         }
         for frame_type in FRAME_TYPES {
             assert!(
-                registry.contains_key(&frame_type.to_owned()),
+                registry.contains_key(frame_type),
                 "{frame_type} was traced"
             );
         }

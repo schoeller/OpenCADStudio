@@ -537,7 +537,8 @@ pub static PLUGIN_PANELS: OpDef = OpDef {
 };
 
 /// API v47: the host's registry of host operations, the same catalog a
-/// plugin reads with the op `ops.catalog@1`.
+/// plugin reads with the op `ops.catalog@1`. Reached through `ocs_read`
+/// with `op: plugin_ops`; it adds no tool of its own.
 pub static PLUGIN_OPS: OpDef = OpDef {
     name: "plugin_ops",
     doc: "List the host operations (api v47): the ops a plugin runs on the host's resident data through one generic frame. Each entry names the op id, its effect (Read, Mutate, Stage or Control), whether it may be applied best-effort, and the item and JSON-text caps it accepts. The same executor serves the bridge and the plugins.",
