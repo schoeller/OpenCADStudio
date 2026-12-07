@@ -69,6 +69,7 @@ pub static DESCRIPTORS: &[IntentDescriptor] = &[
         "Inspect OCS plugin panels",
         &mcp_ops::PLUGIN_PANELS,
     ),
+    read("ocs_ops", "List host operations", &mcp_ops::PLUGIN_OPS),
     IntentDescriptor {
         name: "ocs_render",
         title: "Render OCS viewport",

@@ -450,6 +450,23 @@ pub fn handle_plugin_request(
                 PluginResponse::Bools(host.remove_entities(handles))
             }
         }
+        OpInvoke { request } => {
+            // One frame-level refusal names every item, so the plugin always
+            // learns the outcome of what it sent.
+            let response = match host.op_invoke(&request) {
+                Ok(response) if response.request_id == request.request_id => response,
+                Ok(_) => {
+                    request.error_response("InvalidResponse", "the host answered another request")
+                }
+                Err(refusal) => request.error_response("OpFailed", &refusal),
+            };
+            match crate::ops::encode_op_response(&response) {
+                Ok(_) => PluginResponse::OpResult(Box::new(response)),
+                Err(error) => PluginResponse::OpResult(Box::new(
+                    request.error_response("ResponseTooLarge", &error.to_string()),
+                )),
+            }
+        }
     }
 }
 
