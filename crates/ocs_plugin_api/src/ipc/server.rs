@@ -69,24 +69,44 @@ pub(crate) fn answer_op_invoke(
     request: &crate::ops::OpRequest,
     host_result: Result<crate::ops::OpResponse, String>,
 ) -> PluginResponse {
-    let refusal = |code: &str, message: &str| request.error_response(code, message);
+    let verdicts_match = |response: &crate::ops::OpResponse| {
+        !request.items.is_empty()
+            && response.results.len() == request.items.len()
+            && response
+                .results
+                .iter()
+                .zip(&request.items)
+                .all(|(result, item)| result.item_id == item.item_id)
+    };
+    let refused = |code: &str, message: &str| request.error_response(code, message);
     let response = match crate::ops::request_size(request) {
         Err(crate::ops::OpFrameError::RequestTooLarge(bytes)) => {
-            refusal("RequestTooLarge", &format!("the request is {bytes} bytes"))
+            refused("RequestTooLarge", &format!("the request is {bytes} bytes"))
         }
-        Err(error) => refusal("InvalidRequest", &error.to_string()),
+        Err(error) => refused("InvalidRequest", &error.to_string()),
         Ok(_) => match host_result {
-            Ok(response) if response.request_id == request.request_id => response,
-            Ok(_) => refusal(
+            Ok(response)
+                if response.request_id == request.request_id && verdicts_match(&response) =>
+            {
+                response
+            }
+            Ok(_) => refused(
                 "InvalidResponse",
-                "the host answered another request",
+                "the host's answer does not match this request; nothing of it counts",
             ),
-            Err(message) => refusal("OpFailed", &message),
+            Err(message) => refused("OpFailed", &message),
         },
     };
+    // The answer is checked before it is sent. A refusal holds at most one
+    // bounded entry for each of the first 256 items, so the fallback is not
+    // reached in practice; it exists so that an over-cap answer is never sent.
     let response = match crate::ops::encode_op_response(&response) {
         Ok(_) => response,
-        Err(error) => refusal("ResponseTooLarge", &error.to_string()),
+        Err(_) => crate::ops::OpResponse {
+            request_id: request.request_id,
+            results: Vec::new(),
+            undo_step: None,
+        },
     };
     PluginResponse::OpResult(Box::new(response))
 }
@@ -739,6 +759,72 @@ mod tests {
             panic!("answered with OpResult");
         };
         assert_eq!(code_of(&response), "OpFailed");
+    }
+
+    /// API v47: a request with far too many items is refused once, and the
+    /// answer does not repeat the excess.
+    #[test]
+    fn op_invoke_refuses_an_oversized_request_with_a_bounded_answer() {
+        use crate::ops::{OpItem, OpItemOutcome, OpRequest, MAX_OP_ITEMS, MAX_OP_RESPONSE_BYTES};
+        let mut request = OpRequest::new(1, crate::ops::OP_CATALOG, 0, "{}".to_owned());
+        request.items = (0..100_000u32)
+            .map(|item_id| OpItem {
+                item_id,
+                args_json: String::new(),
+            })
+            .collect();
+        let PluginResponse::OpResult(response) =
+            answer_op_invoke(&request, Ok(catalog_answer(1)))
+        else {
+            panic!("answered with OpResult");
+        };
+        assert_eq!(response.results.len(), MAX_OP_ITEMS);
+        for result in &response.results {
+            assert!(matches!(
+                &result.outcome,
+                OpItemOutcome::Rejected { code, .. } if code == "InvalidRequest"
+            ));
+        }
+        let encoded = crate::ops::encode_op_response(&response).expect("the answer fits its cap");
+        assert!(encoded.len() < MAX_OP_RESPONSE_BYTES);
+        assert!(encoded.len() < 64 * 1024);
+    }
+
+    /// API v47: a host answer that does not name every item of the request is
+    /// not forwarded as if it did.
+    #[test]
+    fn op_invoke_answer_requires_one_verdict_per_item() {
+        use crate::ops::{OpItem, OpItemOutcome, OpRequest, OP_CATALOG};
+        let request = OpRequest {
+            items: vec![
+                OpItem {
+                    item_id: 1,
+                    args_json: "{}".to_owned(),
+                },
+                OpItem {
+                    item_id: 2,
+                    args_json: "{}".to_owned(),
+                },
+            ],
+            ..OpRequest::new(1, OP_CATALOG, 0, String::new())
+        };
+        let short = crate::ops::catalog_response(&OpRequest::new(1, OP_CATALOG, 1, "{}".to_owned()));
+        let PluginResponse::OpResult(response) = answer_op_invoke(&request, Ok(short)) else {
+            panic!("answered with OpResult");
+        };
+        assert_eq!(response.results.len(), 2);
+        assert!(response.results.iter().all(|result| matches!(
+            &result.outcome,
+            OpItemOutcome::Rejected { code, .. } if code == "InvalidResponse"
+        )));
+        let full = crate::ops::catalog_response(&request);
+        let PluginResponse::OpResult(response) = answer_op_invoke(&request, Ok(full)) else {
+            panic!("answered with OpResult");
+        };
+        assert!(response
+            .results
+            .iter()
+            .all(|result| matches!(&result.outcome, OpItemOutcome::Applied { .. })));
     }
 
     fn catalog_answer(request_id: u64) -> crate::ops::OpResponse {

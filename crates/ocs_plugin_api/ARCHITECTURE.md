@@ -41,13 +41,30 @@ Caps: 256 items and 256 KiB per request, 1 MiB per response, 64 KiB of JSON
 text per item, 64 field errors per rejected item, 200 characters of text.
 Each op of the registry declares caps that are equal or tighter. They are
 held in three places: the client checks a request before sending it; the
-host checks the encoded size of a request when it arrives, because the
-transport accepts messages up to 1 GiB and decodes a whole message before
-any op code runs; and the host checks a response before sending it.
+host checks the encoded size of a request when it arrives; and the host
+checks a response before sending it.
+
+Known limit of the receive path: the transport accepts a message of up to
+1 GiB and decodes a whole plugin message before any op code runs, so a
+message above the op caps is allocated first and refused after decoding.
+This is how every plugin request is received today, not only the op frames.
+`decode_op_request` and `decode_op_response` in `ops.rs` show the byte check
+before decoding on its own; they are used by tests. A limit that is applied
+before a message is read is a change to the transport and is not part of
+API 47.
+
+Rules of the host's answer (`ipc/server.rs`, `answer_op_invoke`):
+
+- A request that breaks a rule is refused with one reason for each of its
+  first 256 items. A frame with too many items is refused without an answer
+  that repeats the excess.
+- A host answer is forwarded only when it names the request id and exactly
+  one verdict per item; otherwise the request is refused as not answered.
+- The answer is checked against the response cap before it is sent.
 
 What API 47 serves: one op, the catalog read `ops.catalog@1`. It needs no
-host state, reads no document data and needs no plugin identity. Any other
-op is refused by name. The undo settings are part of the frame, and a read
+host state, reads no document data and needs no plugin identity. Any other op
+is refused by name. The undo settings are part of the frame, and a read
 refuses them. The rule that a mutating request opens exactly one undo step
 is not implemented yet; the first mutating op implements it.
 
@@ -56,7 +73,8 @@ through the decoders, and trace the wire shape of the frames against an
 allowlist (text, small integers and the frame types only), so no document,
 entity, geometry or record type can enter a frame. Tests in
 `ipc/server.rs` send the frames through the plugin request codec and check
-the host's answers.
+the host's answers, including an oversized request and an answer that does
+not match its request.
 
 The bridge lists the catalog through `ocs_read` with `op: plugin_ops`. It
 adds no tool of its own and cannot run an op yet.

@@ -12,9 +12,13 @@
 //!
 //! - **Shape.** The frames carry op ids, item ids, JSON text and verdicts
 //!   only. No document entity, geometry or record type appears in them (B1).
-//! - **Caps.** An item's `args_json`,`summary_json` and every text are bounded,
-//!   and [`encode_op_request`] / [`decode_op_request`] check the frame size
-//!   before or without trusting the sender (B2).
+//! - **Caps.** An item's `args_json`, `summary_json` and every text are
+//!   bounded. The client checks a request before sending it, and the host
+//!   checks the size of a request when it arrives and of a response before
+//!   sending it (B2). [`decode_op_request`] and [`decode_op_response`] show
+//!   the byte check on its own; the host's receive path decodes a whole
+//!   plugin message first, up to the transport limit, and checks the op frame
+//!   after that.
 //! - **No raw records.** Arguments and summaries are JSON text, never record
 //!   types (B5). An op over document data parses the text against its schema;
 //!   no such op exists yet (it arrives with stage S03).
@@ -262,6 +266,9 @@ impl OpRequest {
 
     /// A request refused with `reason` for every item; nothing was run.
     pub fn error_response(&self, code: &str, message: &str) -> OpResponse {
+    /// A request refused with one reason; nothing was run. The answer names
+    /// the first [`MAX_OP_ITEMS`] items, so a frame that carried too many
+    /// items is refused without an answer that repeats the excess.
         let outcome = OpItemOutcome::Rejected {
             code: clip_text(code),
             message: clip_text(message),
@@ -272,6 +279,7 @@ impl OpRequest {
             results: self
                 .items
                 .iter()
+                .take(MAX_OP_ITEMS)
                 .map(|item| OpItemResult {
                     item_id: item.item_id,
                     outcome: outcome.clone(),
