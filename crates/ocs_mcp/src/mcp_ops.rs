@@ -541,7 +541,7 @@ pub static PLUGIN_PANELS: OpDef = OpDef {
 /// with `op: plugin_ops`; it adds no tool of its own.
 pub static PLUGIN_OPS: OpDef = OpDef {
     name: "plugin_ops",
-    doc: "List the host operations (api v47): the ops a plugin runs on the host's resident data through one generic frame. Each entry names the op id, its effect (Read, Mutate, Stage or Control), whether it may be applied best-effort, and the item and JSON-text caps it accepts. The same executor serves the bridge and the plugins.",
+    doc: "List the host operations (api v47): the ops a plugin runs on the host's resident data through one generic frame. Each entry names the op id, its effect (Read, Mutate, Stage or Control), whether it may be applied best-effort, and the item and JSON-text caps it accepts. The bridge lists the same registry a plugin reads; it cannot run an op yet.",
     batchable: false,
     params: &[],
     rules: &[],

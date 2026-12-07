@@ -496,7 +496,6 @@ pub enum PluginRequest {
     OpInvoke {
         request: Box<crate::ops::OpRequest>,
     },
-
 }
 
 /// Responses the host sends back for `PluginRequest`.

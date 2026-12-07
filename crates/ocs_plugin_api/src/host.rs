@@ -2775,21 +2775,24 @@ pub trait HostApi {
 
     // ---- Host operations (API v47, additive; appended at ABI tail). ----
 
-    /// Run a host operation on the host's resident data and return its
-    /// verdict on every item (API v47, additive).
+    /// Run a host operation of the host's registry and return the verdict
+    /// on every item (API v47, additive).
     ///
-    /// The request names an op of the host's catalog
-    /// ([`crate::ops::OP_CATALOG`] lists it) and carries JSON text arguments
-    /// for each item. The host validates the frame, looks the op up, checks
-    /// the arguments against the op's schema and runs the op; the plugin
-    /// never receives document records for it. Every item is answered as
-    /// applied or rejected with a reason. A request that applied at least one
-    /// item of a mutating op opened exactly one undo step, named in
-    /// `undo_step`; a request whose items were all rejected changed nothing.
+    /// The request names an op (the op [`crate::ops::OP_CATALOG`] lists the
+    /// registry) and carries JSON text arguments for each item. The host
+    /// checks the request against the op's caps and rules before the op runs,
+    /// and answers every item as applied or rejected with a reason. The
+    /// plugin receives no document record for an op.
     ///
-    /// `Err` means the request itself was not run: its frame broke a rule, or
-    /// the host does not serve the op. The default serves the operations that
-    /// need no host state and refuses every other op; a host overrides it.
+    /// `Err` means the request was not run: its frame broke a rule, or the
+    /// host does not serve the op. The default serves the operations that
+    /// need no host state (today the catalog read) and refuses every other
+    /// op; a host overrides it with its registry.
+    ///
+    /// The undo settings in the request are accepted only for mutating ops.
+    /// No mutating op exists yet; the first one (stage S05) implements the
+    /// rule that a request which applied an item opened exactly one undo
+    /// step, named in the response.
     fn op_invoke(
         &mut self,
         _request: &crate::ops::OpRequest,

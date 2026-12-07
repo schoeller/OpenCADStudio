@@ -19,45 +19,50 @@ The host and each plugin run in separate OS processes. The host re-executes itse
 
 ## API 47 — host operation frames and registry
 
-A plugin runs a host operation on the host's resident data through one
-generic request, answered by one generic response:
+A plugin runs a host operation through one generic request, answered by one
+generic response:
 
 - `PluginRequest::OpInvoke { request: Box<OpRequest> }` (wire tag 72) and
-  `PluginResponse::OpResult { Box<OpResponse> }` (wire tag 59), both appended
-  at the enum tails (`ipc/protocol.rs` pins both tags).
-- `HostApi::op_invoke` (appended at the trait tail; the three client
-  implementations forward it; the host's override is `src/plugin/ops.rs`).
-- [`src/ops.rs`](src/ops.rs): the frame types (`OpRequest`, `OpResponse`),
-  the caps, and `encode_*` / `decode_*` functions that check the frame before
-  trusts it.
+  `PluginResponse::OpResult(Box<OpResponse>)` (wire tag 59), appended at the
+  enum tails (`ipc/protocol.rs` pins both tags).
+- `HostApi::op_invoke`, appended at the trait tail and forwarded by the
+  client implementations. The host's registry entry point is
+  `src/plugin/ops.rs`.
+- [`src/ops.rs`](src/ops.rs): the frame types, the caps, and the functions
+  that check a request or a response against them.
 
-A request names an op (`family.name@major`) and carries items; an item is an
-id and the JSON *text* of its arguments. The frames are bincode, which
-cannot read a self-describing value, so arguments and summaries travel as
-bounded JSON text (64 KiB each) and the host parses them against the op's
-schema. A response holds one verdict per item (applied with a summary, or
-rejected with a code, a message and field errors) and, when a mutating
-request applied an item, the one undo step it opened.
+A request names an op (`family.name@major`) and carries items: an id and the
+JSON *text* of the arguments. The frames are bincode, which cannot read a
+self-describing value, so arguments and summaries are bounded JSON text, and
+an op over document data parses the text against its own schema. No such op
+exists in API 47.
 
-Caps: at most 256 items and 256 KiB per request; 1 MiB per response; 200
-characters for ids' texts. A frame above a cap is refused by the encoder,
-and the decoder refuses bytes above a cap before reading anything.
+Caps: 256 items and 256 KiB per request, 1 MiB per response, 64 KiB of JSON
+text per item, 64 field errors per rejected item, 200 characters of text.
+Each op of the registry declares caps that are equal or tighter. They are
+held in three places: the client checks a request before sending it; the
+host checks the encoded size of a request when it arrives, because the
+transport accepts messages up to 1 GiB and decodes a whole message before
+any op code runs; and the host checks a response before sending it.
 
-Rules kept by tests (`ops.rs`): every item is answered; an all-rejected
-request opens no undo step; undo settings are accepted only for mutating
-ops; and the wire shape of the frames consists of text, small integers and
-the frame types only (a serde-reflection trace with an allowlist), so no
-document, entity, geometry or record type can enter a frame.
+What API 47 serves: one op, the catalog read `ops.catalog@1`. It needs no
+host state, reads no document data and needs no plugin identity. Any other
+op is refused by name. The undo settings are part of the frame, and a read
+refuses them. The rule that a mutating request opens exactly one undo step
+is not implemented yet; the first mutating op implements it.
 
-The registry today serves one op, the catalog read `ops.catalog@1`, which
-every host answers without state; a host refuses any other op by name. A new
-op is a registry entry, never a new wire variant. The bridge reaches the
-catalog through `ocs_read` with `op: plugin_ops`.
+Tests in `ops.rs` round-trip the frames, hold every cap, run random bytes
+through the decoders, and trace the wire shape of the frames against an
+allowlist (text, small integers and the frame types only), so no document,
+entity, geometry or record type can enter a frame. Tests in
+`ipc/server.rs` send the frames through the plugin request codec and check
+the host's answers.
 
-Note for authors of later entries: `wire_schema()` (the wire fingerprint)
-hashes the document codec types only; adding a frame does not change it,
-which is why the op frames pin their tags and their shape with their own
-tests.
+The bridge lists the catalog through `ocs_read` with `op: plugin_ops`. It
+adds no tool of its own and cannot run an op yet.
+
+Note for later entries: `wire_schema()` (the wire fingerprint) hashes the
+document codec types only, so adding a frame does not change it.
 
 ## API 19 — styled text and SVG images in dialogs and panels
 

@@ -5771,6 +5771,7 @@ fn plugin_saves_the_drawing_under_a_new_name() {
     assert!(!app.tabs[0].dirty);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
 /// API v47: a plugin reaches the host's operation registry through
 /// `OpInvoke`, and the answer names the verdict on every item.
 #[test]

@@ -2,14 +2,17 @@
 //!
 //! A plugin runs an operation of this registry through
 //! [`ocs_plugin_api::host::HostApi::op_invoke`]: it names the op and sends
-//! JSON text arguments, and the host validates them against the op's schema
-//! and runs the op on its resident data. The plugin never receives document
-//! records for an op, and a new op adds a registry entry, not a wire variant
-//! (the frames are `ocs_plugin_api::ops`).
+//! JSON text arguments, and the host checks the request against the op's
+//! caps and rules and runs the op. The plugin receives no document record
+//! for an op, and a new op adds a registry entry, not a wire variant (the
+//! frames are `ocs_plugin_api::ops`).
 //!
 //! Today the registry holds the one operation that needs no host state, the
-//! catalog read `ops.catalog@1`. Operations on resident data are added here
-//! per stage; each brings its argument schema, its caps and its tests.
+//! catalog read `ops.catalog@1`. It reads no document data, so no arguments
+//! are parsed yet and no plugin identity is needed. Operations on resident
+//! data are added here per stage (S03 onward); each brings its argument
+//! schema, its caps, its tests and its check of the calling plugin's
+//! rights.
 
 use ocs_plugin_api::ops::{self, OpDescriptor, OpRequest, OpResponse};
 

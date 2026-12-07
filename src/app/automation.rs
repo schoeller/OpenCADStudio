@@ -1638,7 +1638,7 @@ impl OpenCADStudio {
         json!({
             "ok": true,
             "ops": ops,
-            "next": "A plugin runs an op with HostApi::op_invoke; the bridge lists the same catalog here.",
+            "next": "A plugin runs an op with HostApi::op_invoke; this read lists the same registry.",
         })
     }
 
