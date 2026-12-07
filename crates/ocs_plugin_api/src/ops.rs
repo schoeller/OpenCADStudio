@@ -264,11 +264,10 @@ impl OpRequest {
         }
     }
 
-    /// A request refused with `reason` for every item; nothing was run.
-    pub fn error_response(&self, code: &str, message: &str) -> OpResponse {
     /// A request refused with one reason; nothing was run. The answer names
     /// the first [`MAX_OP_ITEMS`] items, so a frame that carried too many
     /// items is refused without an answer that repeats the excess.
+    pub fn error_response(&self, code: &str, message: &str) -> OpResponse {
         let outcome = OpItemOutcome::Rejected {
             code: clip_text(code),
             message: clip_text(message),
