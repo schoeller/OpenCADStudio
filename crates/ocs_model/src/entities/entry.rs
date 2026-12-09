@@ -62,6 +62,10 @@ pub struct EntryConventions {
     pub arithmetic_needs_equals: bool,
     pub check_units: bool,
     pub trig_unit: TrigUnit,
+    /// At a point, distance or angle prompt of the command line and dynamic
+    /// input, a typed space is part of the entry (`2 m`, `9 1/2"`) instead of
+    /// its end.
+    pub space_types_a_space: bool,
 }
 
 impl EntryConventions {
@@ -74,6 +78,7 @@ impl EntryConventions {
         arithmetic_needs_equals: false,
         check_units: true,
         trig_unit: TrigUnit::DrawingAngleUnit,
+        space_types_a_space: false,
     };
 }
 
@@ -129,24 +134,29 @@ pub trait EntryHost: Send + Sync {
 static HOST: RwLock<Option<Arc<dyn EntryHost>>> = RwLock::new(None);
 
 pub fn set_entry_host(host: Option<Arc<dyn EntryHost>>) {
+    // As for the conventions: a test reads its own thread's host (below), so
+    // the apps that tests run side by side cannot read each other's.
+    #[cfg(any(test, feature = "test-hooks"))]
+    TEST_HOST.with(|t| *t.borrow_mut() = host.clone());
     // Poisoned lock: recover, the stored value is still a valid Option.
     *HOST.write().unwrap_or_else(|e| e.into_inner()) = host;
 }
 
 /// The host the app set, if any.
 pub(crate) fn entry_host() -> Option<Arc<dyn EntryHost>> {
-    // As for the conventions: a unit test reads only its thread's override.
-    #[cfg(test)]
+    // As for the conventions: a test reads only its thread's host.
+    #[cfg(any(test, feature = "test-hooks"))]
     {
         TEST_HOST.with(|h| h.borrow().clone())
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-hooks")))]
     {
         stored_entry_host()
     }
 }
 
 /// The process-wide host, whatever a test override says.
+#[cfg(any(test, not(feature = "test-hooks")))]
 pub(crate) fn stored_entry_host() -> Option<Arc<dyn EntryHost>> {
     HOST.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -157,7 +167,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static TEST_HOST: RefCell<Option<Arc<dyn EntryHost>>> = const { RefCell::new(None) };
 }
@@ -893,57 +903,6 @@ impl DimEnv for EntryEnv {
 /// a second `<` an Angle: a rise out of the plane, not a compass direction.
 pub fn parse_coord_entry(text: &str) -> Result<(glam::DVec3, CoordKind), EntryError> {
     remember(read_coord(text))
-}
-
-/// Whether `text` holds something only the typed-entry reader reads: a unit
-/// name, a feet or inch mark, a mixed number, degrees-minutes-seconds, in
-/// any part of a coordinate. Plain arithmetic (`12/2`, `@10-5,0`) and words
-/// (`M`, `end`) do not.
-///
-/// The command line's early evaluation step passes such text on unchanged:
-/// it evaluates the plain-number pieces of text it cannot read and joins
-/// them again, so `100+2m` would become `102m` and `1 1/2in` `10.5in`.
-pub fn entry_grammar_owns(text: &str) -> bool {
-    let trimmed = text.trim();
-    let body = trimmed.strip_prefix('=').unwrap_or(trimmed).trim_start();
-    let (_, prefix) = coord_prefix(body);
-    let dash = dash_joins_fraction(entry_conventions());
-    let whole = Piece {
-        at: 0,
-        text: &body[prefix..],
-        before: None,
-        after: None,
-    };
-    whole.split(&[',', ';', '<']).iter().any(|part| {
-        let part = part.text.trim();
-        let entry = |table| parse_expr(part, ParseOptions::entry(table, dash)).is_ok();
-        (entry(UnitTable::Length) || entry(UnitTable::Angle))
-            && parse_expr(part, ParseOptions::DYNAMIC_INPUT).is_err()
-    })
-}
-
-/// The early evaluation the Properties rows run on typed text before the
-/// row's reader sees it: plain arithmetic for the readers that take only a
-/// bare number. The command line and dynamic input no longer run it: each
-/// step reads its text with its own kind.
-///
-/// Text the early step reads whole (`12/2`, and feet and inches such as
-/// `5'6"`, which it reads as a length) becomes that number, as before, since
-/// a bare-number reader cannot read the marks. Other text that only the
-/// typed-entry reader reads ([`entry_grammar_owns`]) passes through
-/// unchanged: the step would evaluate its plain-number pieces and join them
-/// again (`100+2m` would become `102m`).
-pub fn early_evaluation(text: &str) -> String {
-    // In a fractional or architectural drawing `9-1/2` is a mixed number,
-    // which the early step would subtract.
-    let mixed =
-        dash_joins_fraction(entry_conventions()) && text.contains('-') && text.contains('/');
-    let read_whole = !mixed && super::expr_eval::eval_number(text.trim()).is_some();
-    if !read_whole && entry_grammar_owns(text) {
-        text.to_string()
-    } else {
-        super::expr_eval::eval_to_string(text)
-    }
 }
 
 /// Whether a dash joins a whole number to its fraction (`9-1/2` is 9.5): with

@@ -354,6 +354,9 @@ fn notification_api_version(notification: &crate::host::HostNotification) -> u32
         N::DocumentChangedRegions { .. } => 13,
         N::DocumentChangedDelta { .. } => 27,
         N::PanelSurfaceEvent { .. } => 29,
+        // EntityActivated is a v52 addition; the gate keeps it from a runner
+        // whose declared version predates the enum that holds the variant.
+        N::EntityActivated { .. } => 52,
         N::DocumentOpened { .. } => 9,
         N::CommandStateChanged { .. } | N::DrawingChanged { .. } => 7,
         N::DocumentChangedV4 { .. }
@@ -628,6 +631,9 @@ fn handle_host_request(
         HostRequest::ListTools => HostResponse::Tools(Vec::new()),
         HostRequest::GetRibbonTabs => HostResponse::RibbonTabs(Vec::new()),
         HostRequest::GetDeclarations => HostResponse::Declarations(None),
+        HostRequest::DoubleClick { .. } | HostRequest::ContextMenu { .. } => {
+            HostResponse::Bool(false)
+        }
         HostRequest::GetRibbonTitle => HostResponse::Text(String::new()),
         HostRequest::CallTool { .. } => {
             HostResponse::Error("AI tools require the V4 protocol".to_string())
@@ -982,6 +988,38 @@ fn handle_host_request_v4(
             Some(HostResponse::ToolResult(result.unwrap_or_else(|_| {
                 Err(format!("plugin tool '{name}' panicked"))
             })))
+        }
+        // API v53 gate: an older cdylib's vtable has no `on_double_click`
+        // slot. A panic counts as not handled: the host opens its own editor.
+        HostRequest::DoubleClick {
+            tab_index,
+            handle,
+            point,
+        } => {
+            if api_version < 53 {
+                return Some(HostResponse::Bool(false));
+            }
+            let mut proxy = client.plugin_host_api(tab_index, interactive.clone());
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                plugin.on_double_click(&mut proxy, handle, point)
+            }));
+            Some(HostResponse::Bool(handled.unwrap_or(false)))
+        }
+        // API v53 gate, as for the double-click: a panic counts as not
+        // handled.
+        HostRequest::ContextMenu {
+            tab_index,
+            id,
+            handles,
+        } => {
+            if api_version < 53 {
+                return Some(HostResponse::Bool(false));
+            }
+            let mut proxy = client.plugin_host_api(tab_index, interactive.clone());
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                plugin.on_context_menu(&mut proxy, &id, &handles)
+            }));
+            Some(HostResponse::Bool(handled.unwrap_or(false)))
         }
         HostRequest::GetInputKind { command_id } => {
             if api_version < 28 {
@@ -1759,6 +1797,101 @@ mod tests {
             from_v27.len(),
             2,
             "both boundary notifications arrive once each: {from_v27:?}"
+        );
+    }
+
+    #[test]
+    fn notification_api_version_pins_entity_activated_at_52() {
+        // The v52 entity-activated notification routes (via the runner gate)
+        // to plugins whose declared version reports 52+; the gate above it
+        // keeps every older notification at the version that added it.
+        assert_eq!(
+            notification_api_version(&HostNotification::EntityActivated {
+                tab_id: 0,
+                handle: document::Handle::from(0),
+                kind: String::new(),
+            }),
+            52
+        );
+    }
+
+    /// Deliver the v13 Regions stream next to the v52 entity-activated
+    /// notification at `socket`, then end the connection — the drain
+    /// harness of the boundary pair, with the new variant in the second
+    /// slot.
+    fn drain_entity_activated_through_run_v4(api_version: u32) -> Vec<HostNotification> {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        let delivered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let regions = HostNotification::DocumentChangedRegions {
+            tab_id: 7,
+            version: 41,
+            entities: Vec::new(),
+            records: Vec::new(),
+        };
+        let activated = HostNotification::EntityActivated {
+            tab_id: 7,
+            handle: document::Handle::from(0x2A),
+            kind: "cogo_point".to_owned(),
+        };
+        let sender =
+            send_boundary_pair(host_stream, regions, activated);
+        let mut plugin = NotifPlugin {
+            delivered: std::sync::Arc::clone(&delivered),
+        };
+        run_v4(&mut plugin, &interactive, client, api_version).expect("run_v4 drains and exits");
+        sender.join().expect("notification sender thread");
+        let got = delivered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        got
+    }
+
+    #[test]
+    fn run_v4_drops_entity_activated_from_pre_v52_plugin() {
+        // API v51 runner: EntityActivated is newer than the plugin's
+        // declared ABI — the runner gate drops it and the legacy Regions
+        // stream is the exact, sole delivery.
+        let from_v51 = drain_entity_activated_through_run_v4(51);
+        assert_eq!(
+            from_v51.len(),
+            1,
+            "a pre-52 runner delivers exactly the legacy stream: {from_v51:?}"
+        );
+        assert!(
+            matches!(
+                from_v51.first(),
+                Some(HostNotification::DocumentChangedRegions { .. })
+            ),
+            "the legacy stream is what a v51 plugin sees: {from_v51:?}"
+        );
+        assert!(
+            !from_v51
+                .iter()
+                .any(|n| matches!(n, HostNotification::EntityActivated { .. })),
+            "a pre-52 plugin must never see the activation (UB guard): {from_v51:?}"
+        );
+    }
+
+    #[test]
+    fn run_v4_delivers_entity_activated_to_v52_plugin() {
+        // API v52 runner: the entity activation rides the state-only
+        // on_notification callback exactly like the legacy Regions stream
+        // next to it.
+        let from_v52 = drain_entity_activated_through_run_v4(52);
+        assert!(
+            from_v52
+                .iter()
+                .any(|n| matches!(n, HostNotification::EntityActivated {
+                    tab_id: 7,
+                    handle,
+                    kind
+                } if *handle == document::Handle::from(0x2A) && kind == "cogo_point")),
+            "a v52 plugin receives the entity activation: {from_v52:?}"
+        );
+        assert_eq!(
+            from_v52.len(),
+            2,
+            "both notifications arrive once each: {from_v52:?}"
         );
     }
 

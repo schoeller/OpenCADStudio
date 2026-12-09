@@ -686,6 +686,10 @@ impl OpenCADStudio {
         );
         self.ribbon.set_plugin_contextual(contextual);
         self.ribbon.set_plugin_context(on);
+        // Stage S07: the declared commands' buttons follow the same
+        // selection — a command with `applies_to` kinds is enabled exactly
+        // while the selection carries one of them.
+        crate::plugin::bindings::refresh_declared_command_tools(self);
         // Per-endpoint API routing (v22): digest to v22+ runners, the exact
         // legacy streams (v4..v21 handle list; plain below v4) to older ones.
         crate::plugin::v4_support::publish_selection_changed_versioned(
@@ -1036,6 +1040,9 @@ impl OpenCADStudio {
                 crate::entities::common::UnitContext::from_header(&tab.scene.session.document.header),
             );
         }
+        // `$name`, `ans` and `getvar(...)` in typed values read QuickCalc and the
+        // drawing through these lookups.
+        self.refresh_entry_lookups();
         self.control_observe_user_message(&msg);
         let perf_started = crate::perf::enabled().then(Instant::now);
         let perf_label = perf_message_label(&msg);
@@ -1418,6 +1425,9 @@ impl OpenCADStudio {
         // After each "N found" line the selection step asks again, under it.
         if std::mem::take(&mut self.selection_ui.selection_reprompt) && gathering {
             self.command_line.set_step_prompt(None);
+        }
+        if self.tabs[self.active_tab].active_cmd.is_none() {
+            self.command_line.claimed = false;
         }
         self.command_line.set_step_prompt(prompt);
         // Mirror the step's clickable options so they render as buttons (#304).

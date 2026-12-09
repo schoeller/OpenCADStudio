@@ -100,6 +100,11 @@ impl OpenCADStudio {
             );
             return Some(Task::none());
         }
+        // An entity a plugin owns: the plugin takes it first (API v53).
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plugin_double_click(i, handle, click_world.to_array()) {
+            return Some(Task::none());
+        }
         // An embedded document opens in its own program.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(task) = self.ask_open_ole_package(i, handle) {
@@ -197,6 +202,23 @@ impl OpenCADStudio {
                 command,
                 handle.value()
             ))));
+        }
+        // The double-click resolved this entity and took none of the
+        // editors above: no command started and no table cell was edited,
+        // the double-click's own result stays untouched. The plugins are
+        // told the entity was activated (best-effort, never merged or
+        // dropped between qualifying double-clicks), so one of them can
+        // open its own editor for it: the kind id is the registry's id of
+        // the object (`unknown` when the registry holds no kind for it).
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let kind = crate::plugin::reads::kind_of_handle(
+                &self.tabs[i].scene.session.document,
+                handle,
+            )
+            .map(|kind| kind.id.to_owned())
+            .unwrap_or_else(|| "unknown".to_owned());
+            crate::plugin::v4_support::publish_entity_activated(self.tabs[i].id, handle, kind);
         }
         None
     }

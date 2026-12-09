@@ -734,6 +734,21 @@ pub enum HostNotification {
         sequence: u64,
         event: crate::scene::SurfaceEvent,
     },
+    /// v52 the entity the user double-clicked in the drawing and that took
+    /// none of the host's editors — the double-click started no command and
+    /// edited no table cell: the entity was activated, and the plugin opens
+    /// whatever edit surface it holds for it. `tab_id` is the tab of the
+    /// viewport the double-click happened in, `handle` names the entity and
+    /// `kind` is the kind id the host's registry assigns the object
+    /// (`"unknown"` when the registry holds no kind for it). Routed per
+    /// endpoint: only plugins whose manifest declares v52 receive it —
+    /// a v51 runner cannot decode tag 17 (`notification_api_version`
+    /// gate). Discriminant 17.
+    EntityActivated {
+        tab_id: u64,
+        handle: Handle,
+        kind: String,
+    },
     /// Fallback for notification variants added in future minor revisions.
     /// Carries the raw bincode payload so an older peer can ignore it without
     /// failing deserialization.
@@ -894,6 +909,12 @@ impl Serialize for HostNotification {
                 bincode::serialize_into(&mut bytes, event).map_err(serde::ser::Error::custom)?;
             }
             HostNotification::Unknown(raw) => bytes.extend_from_slice(raw),
+            HostNotification::EntityActivated { tab_id, handle, kind } => {
+                bytes.push(17);
+                bincode::serialize_into(&mut bytes, tab_id).map_err(serde::ser::Error::custom)?;
+                bincode::serialize_into(&mut bytes, handle).map_err(serde::ser::Error::custom)?;
+                bincode::serialize_into(&mut bytes, kind).map_err(serde::ser::Error::custom)?;
+            }
         }
         bytes.serialize(serializer)
     }
@@ -1032,6 +1053,13 @@ impl<'de> Deserialize<'de> for HostNotification {
                         event,
                     },
                 )
+                .map_err(serde::de::Error::custom),
+            17 => bincode::deserialize(rest)
+                .map(|(tab_id, handle, kind)| HostNotification::EntityActivated {
+                    tab_id,
+                    handle,
+                    kind,
+                })
                 .map_err(serde::de::Error::custom),
             _ => Ok(HostNotification::Unknown(bytes)),
         }
@@ -1336,8 +1364,49 @@ pub trait BuiltinPlugin: Send + Sync {
     ///   an error line naming the key. A declared command places nothing
     ///   in a ribbon or a context menu yet; it is listed by the command
     ///   reads and runs through the dispatch or the op it names.
+    /// - `context_menu` (API v53): a list of `{ "id", "label" }` entries.
+    ///   While the selection holds an entity carrying XDATA of one of the
+    ///   manifest's `xdata_apps`, the host shows them as their own group at
+    ///   the end of its right-click menu; picking one calls
+    ///   [`Self::on_context_menu`] with the entry's `id`.
     fn declarations(&self) -> Option<&'static str> {
         None
+    }
+
+    /// A double-click on `handle`, an entity carrying XDATA of one of this
+    /// plugin's manifest `xdata_apps` (API v53). `point` is the clicked
+    /// world point. Return `true` when the plugin handled it (opened its own
+    /// dialog or panel, say); `false` lets the host open its own editor, as
+    /// it does for any other entity.
+    ///
+    /// The host asks before its built-in editors, after its locked-layer
+    /// check, and wraps the call in one undo step: everything the plugin
+    /// writes from here undoes together. The host guards this call: a panic
+    /// or a transport error counts as `false`. The runner only calls this
+    /// for plugins whose exported `ocs_plugin_api_version` reports API
+    /// major 53 or newer.
+    fn on_double_click(
+        &mut self,
+        _host: &mut dyn HostApi,
+        _handle: Handle,
+        _point: [f64; 3],
+    ) -> bool {
+        false
+    }
+
+    /// A pick of the right-click menu entry `id`, one of this plugin's
+    /// declared `context_menu` entries (API v53). `handles` are the selected
+    /// entities carrying XDATA of one of the manifest's `xdata_apps`, in
+    /// selection order; there is at least one. Return `true` when the plugin
+    /// handled the pick.
+    ///
+    /// The host wraps the call in one undo step, as for
+    /// [`Self::on_double_click`], and guards it the same way: a panic or a
+    /// transport error counts as `false`. The runner only calls this for
+    /// plugins whose exported `ocs_plugin_api_version` reports API major 53
+    /// or newer.
+    fn on_context_menu(&mut self, _host: &mut dyn HostApi, _id: &str, _handles: &[Handle]) -> bool {
+        false
     }
 }
 

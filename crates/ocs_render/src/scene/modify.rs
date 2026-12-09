@@ -2167,6 +2167,9 @@ impl Scene {
             }
         }
         set.metrics.translate(delta);
+        if let Some(snaps) = &mut set.brep_snaps {
+            std::sync::Arc::make_mut(snaps).translate(delta);
+        }
         set.recompute_aabb();
     }
 
