@@ -475,6 +475,16 @@ fn handle_host_request(
                 Err(_) => HostResponse::Error("plugin dispatch panicked".to_string()),
             }
         }
+        HostRequest::Run { command, values } => {
+            let mut proxy = PluginHostApi::new(client.clone(), 0, interactive.clone());
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                plugin.run(&mut proxy, &command, &values)
+            }));
+            match handled {
+                Ok(b) => HostResponse::Bool(b),
+                Err(_) => HostResponse::Error("plugin run panicked".to_string()),
+            }
+        }
         HostRequest::InteractiveEvent { command_id, event } => {
             if matches!(event, InteractiveEvent::Cancel) {
                 interactive.borrow_mut().remove(&command_id);
@@ -738,6 +748,16 @@ fn handle_host_request_v4(
             match handled {
                 Ok(b) => Some(HostResponse::Bool(b)),
                 Err(_) => Some(HostResponse::Error("plugin dispatch panicked".to_string())),
+            }
+        }
+        HostRequest::Run { command, values } => {
+            let mut proxy = client.plugin_host_api(0, interactive.clone());
+            let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                plugin.run(&mut proxy, &command, &values)
+            }));
+            match handled {
+                Ok(b) => Some(HostResponse::Bool(b)),
+                Err(_) => Some(HostResponse::Error("plugin run panicked".to_string())),
             }
         }
         HostRequest::InteractiveEvent { command_id, event } => {

@@ -395,6 +395,12 @@
 /// plugin no longer registers its panel again to reload its table. A plugin
 /// that sends it declares v65.
 ///
+/// v65 also appends `CommandStep::Run` (a command with the typed answers of a
+/// dialog beside it, ending the command) and the request that runs it,
+/// `HostRequest::Run` (request tag 25), with `BuiltinPlugin::run` as the
+/// callback taking the values. A dialog's answers reach the plugin as they
+/// were typed. A step ending with `Run` is one a host predating v65 cannot
+/// decode, so a plugin that ends one declares v65.
 pub const API_VERSION: u32 = 65;
 
 /// Oldest plugin API major the current host still loads. This keeps previously

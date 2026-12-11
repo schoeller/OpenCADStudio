@@ -68,7 +68,7 @@ impl OpenCADStudio {
     /// started while it handled a double-click or a menu pick, the active
     /// command of `tab`; its modal dialog opens with it, as after a command
     /// the plugin ran from the command line.
-    pub(super) fn start_hook_command(
+    pub(in crate::app) fn start_hook_command(
         &mut self,
         tab: usize,
         process: &std::sync::Arc<ocs_plugin_api::process::PluginProcess>,

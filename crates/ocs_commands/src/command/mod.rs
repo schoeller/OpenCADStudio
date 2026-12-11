@@ -1987,6 +1987,15 @@ pub enum CmdResult {
     /// command calls of a script). A plugin command's script starts from an
     /// empty selection.
     Script(String),
+    /// End the command and have the plugin `process` run the command of the
+    /// first string with the typed values beside it (a plugin command's
+    /// `CommandStep::Run`, API v65): the answers of the dialog the command
+    /// showed, handed over as they are.
+    PluginRun(
+        std::sync::Arc<ocs_plugin_api::process::PluginProcess>,
+        String,
+        std::collections::HashMap<String, ocs_plugin_api::dialog::DialogValue>,
+    ),
     /// Print a measurement result to the command line and end the command
     /// (an empty one ends it silently).
     Measurement(String),

@@ -1489,6 +1489,11 @@ impl OpenCADStudio {
             CmdResult::Script(script) => {
                 dispatched = self.handle_script(script);
             }
+            CmdResult::PluginRun(process, command, values) => {
+                if let Some(task) = self.handle_plugin_run(process, &command, values) {
+                    return task;
+                }
+            }
             CmdResult::Request(HostRequest::EditTableCell { handle, point }) => {
                 if let Some(task) = self.handle_edit_table_cell(handle, point) {
                     return task;
@@ -2406,6 +2411,44 @@ impl OpenCADStudio {
         // Each line answers the prompts the previous one left open; a line
         // that starts a plugin command first lets the window draw (#3650).
         self.run_script_lines(script.lines().map(str::to_string).collect(), restricted)
+    }
+
+    /// End the command and have the plugin process run `command` with the
+    /// typed `values` beside it (a plugin command's `CommandStep::Run`, API
+    /// v65). The run goes the way a command typed on the command line goes:
+    /// beside the window when the window is drawn, or else with the host
+    /// waiting for its answer. A command the plugin starts from the run
+    /// becomes the drawing's active command.
+    fn handle_plugin_run(
+        &mut self,
+        process: std::sync::Arc<ocs_plugin_api::process::PluginProcess>,
+        command: &str,
+        values: std::collections::HashMap<String, ocs_plugin_api::dialog::DialogValue>,
+    ) -> Option<Task<Message>> {
+        let i = self.active_tab;
+        self.tabs[i].scene.session.deselect_all();
+        self.tabs[i].active_cmd = None;
+        self.tabs[i].snap_result = None;
+        self.tabs[i].scene.clear_preview_wire();
+        self.restore_pre_cmd_tangent();
+        if let Some(task) = self.begin_plugin_run_of(i, process.clone(), command, values.clone()) {
+            return Some(task);
+        }
+        // The window draws no frame now, or a command runs: the host waits.
+        let mut started = None;
+        let mut host = crate::app::plugin_host::HostSession::new(self, i);
+        let taken = process
+            .run(&mut host, command, &values, &mut |id| started = Some(id))
+            .unwrap_or(false);
+        drop(host);
+        self.start_hook_command(i, &process, started);
+        if taken {
+            self.tabs[i].remember_command(command);
+            self.command_line.record_recent(command);
+            Some(self.finish_dispatch(command))
+        } else {
+            None
+        }
     }
 
     fn handle_measurement(&mut self, msg: String) {

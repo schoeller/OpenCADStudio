@@ -444,6 +444,36 @@ impl V4Connection {
     /// request id. One such dispatch per connection at a time.
     #[allow(clippy::result_large_err)]
     pub fn begin_dispatch(&self, cmd: &str, waker: DispatchWaker) -> Result<u64, PluginError> {
+        self.begin(
+            HostRequest::Dispatch {
+                cmd: cmd.to_string(),
+            },
+            waker,
+        )
+    }
+
+    /// [`Self::begin_dispatch`] for a command with typed values beside it
+    /// (API v65, [`HostRequest::Run`]): what a plugin's command ends with as
+    /// [`crate::host::CommandStep::Run`]. One such run per connection at a
+    /// time, like a dispatch.
+    #[allow(clippy::result_large_err)]
+    pub fn begin_run(
+        &self,
+        command: &str,
+        values: std::collections::HashMap<String, crate::dialog::DialogValue>,
+        waker: DispatchWaker,
+    ) -> Result<u64, PluginError> {
+        self.begin(
+            HostRequest::Run {
+                command: command.to_string(),
+                values,
+            },
+            waker,
+        )
+    }
+
+    #[allow(clippy::result_large_err)]
+    fn begin(&self, req: HostRequest, waker: DispatchWaker) -> Result<u64, PluginError> {
         if !self.is_alive() {
             return Err(PluginError::Runner("V4 connection is dead".into()));
         }
@@ -455,9 +485,6 @@ impl V4Connection {
             ));
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let req = HostRequest::Dispatch {
-            cmd: cmd.to_string(),
-        };
         let kind = request_kind(&req);
         let timeout = request_timeout(kind);
         // Woken from the first frame on, even one that races this send.

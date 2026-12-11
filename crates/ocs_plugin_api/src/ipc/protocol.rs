@@ -196,6 +196,14 @@ pub enum HostRequest {
         id: String,
         handles: Vec<Handle>,
     },
+    /// v65 (additive; appended at the tail): run the plugin's command with
+    /// the typed values beside it, as [`crate::host::BuiltinPlugin::run`];
+    /// answered with [`HostResponse::Bool`], whether the plugin took the
+    /// command.
+    Run {
+        command: String,
+        values: std::collections::HashMap<String, crate::dialog::DialogValue>,
+    },
 }
 
 /// Responses the plugin runner sends back for `HostRequest`.
@@ -1111,6 +1119,30 @@ mod tests {
             back,
             HostRequest::ContextMenu { tab_index: 1, id, handles }
                 if id == "edit" && handles == [Handle::new(0x2B), Handle::new(0x2C)]
+        ));
+    }
+
+    /// The API v65 run request (a command with typed values) is the request
+    /// tail: tag 25, one past the v53 context-menu request's 24.
+    #[test]
+    fn run_v65_wire_tail_is_pinned() {
+        let mut values = std::collections::HashMap::new();
+        values.insert("east".to_owned(), crate::dialog::DialogValue::Number(12.5));
+        values.insert(
+            "note".to_owned(),
+            crate::dialog::DialogValue::Text("a \"quoted\" text".to_owned()),
+        );
+        let frame = HostRequest::Run {
+            command: "CIVPT_NEW".to_owned(),
+            values,
+        };
+        assert_eq!(discriminant_of(&frame), 25);
+        let bytes = bincode::serialize(&frame).expect("request encodes");
+        let back: HostRequest = bincode::deserialize(&bytes).expect("request decodes");
+        assert!(matches!(
+            back,
+            HostRequest::Run { command, values }
+                if command == "CIVPT_NEW" && values["note"] == crate::dialog::DialogValue::Text("a \"quoted\" text".to_owned())
         ));
     }
 

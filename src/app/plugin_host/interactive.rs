@@ -587,10 +587,11 @@ impl crate::command::PluginCommand for PluginProcessInteractiveAdapter {
             self.process.manifest().api_version,
             event,
         );
+        let process = std::sync::Arc::clone(&self.process);
         let result = self
             .process
             .interactive_event_hosted(host, self.command_id, event)
-            .map(plugin_step_to_result)
+            .map(|step| typed_run_result(process, step))
             .unwrap_or(crate::command::CmdResult::Cancel);
         self.after_step(&result);
         result
@@ -704,7 +705,24 @@ fn plugin_step_to_result(step: ocs_plugin_api::host::CommandStep) -> crate::comm
         CommandStep::CommitManyAndEnd(es) => CmdResult::Edit(DocumentEdit::CommitEntitiesAndExit(es)),
         CommandStep::Done => CmdResult::Done,
         CommandStep::Dispatch(script) => CmdResult::Script(script),
-        CommandStep::Cancel => CmdResult::Cancel,
+        // A typed run needs the process of a plugin process; one held in the
+        // host's own memory has none (see `typed_run_result`).
+        CommandStep::Run { .. } | CommandStep::Cancel => CmdResult::Cancel,
+    }
+}
+
+/// The result of one step of a plugin process's command: a typed run
+/// (`CommandStep::Run`, API v65) ends the command and starts the run in the
+/// same process, with the typed values beside it.
+fn typed_run_result(
+    process: std::sync::Arc<ocs_plugin_api::process::PluginProcess>,
+    step: ocs_plugin_api::host::CommandStep,
+) -> crate::command::CmdResult {
+    match step {
+        ocs_plugin_api::host::CommandStep::Run { command, values } => {
+            crate::command::CmdResult::PluginRun(process, command, values)
+        }
+        step => plugin_step_to_result(step),
     }
 }
 

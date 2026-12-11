@@ -73,6 +73,34 @@ impl OpenCADStudio {
     /// Start `line` on its plugin without waiting, if it can run that way
     /// (see the module). `frame_drawn`: the command got its frame. `Some`:
     /// it started; the task delivers the plugin's wakes.
+    /// [`Self::begin_plugin_run`] for a command of a known plugin process,
+    /// with typed values beside it (a plugin command's `CommandStep::Run`,
+    /// API v65). The window must be able to draw a frame first, as for a typed
+    /// command.
+    pub(super) fn begin_plugin_run_of(
+        &mut self,
+        tab: usize,
+        process: std::sync::Arc<ocs_plugin_api::process::PluginProcess>,
+        command: &str,
+        values: std::collections::HashMap<String, ocs_plugin_api::dialog::DialogValue>,
+    ) -> Option<Task<Message>> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (tab, process, command, values);
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.plugins.plugin_frame_pass
+                || self.windows.main_window.is_none()
+                || self.plugins.plugin_run.is_some()
+            {
+                return None;
+            }
+            self.start_plugin_run(tab, process, command, RunStart::Values(values))
+        }
+    }
+
     pub(super) fn begin_plugin_run(
         &mut self,
         tab: usize,
@@ -98,6 +126,29 @@ impl OpenCADStudio {
             let process = crate::plugin::external::with_manager(|manager| {
                 manager.detached_dispatch_target(verb(line), |id| disabled.contains(id))
             })?;
+            self.start_plugin_run(tab, process, line, RunStart::Line)
+        }
+    }
+}
+
+/// What a running plugin command is started with: its line as typed, or the
+/// command word with typed values beside it.
+enum RunStart {
+    Line,
+    Values(std::collections::HashMap<String, ocs_plugin_api::dialog::DialogValue>),
+}
+
+impl OpenCADStudio {
+    /// Start the run of `process` for `command` on the drawing of `tab`: the
+    /// process works beside the window; the returned task delivers its wakes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_plugin_run(
+        &mut self,
+        tab: usize,
+        process: std::sync::Arc<ocs_plugin_api::process::PluginProcess>,
+        command: &str,
+        start: RunStart,
+    ) -> Option<Task<Message>> {
             let (sender, wakes) = iced::futures::channel::mpsc::unbounded::<()>();
             let sender = Mutex::new(sender);
             let waker: ocs_plugin_api::ipc::v4::server::DispatchWaker = Arc::new(move || {
@@ -108,15 +159,19 @@ impl OpenCADStudio {
             });
             // A report left from an earlier command is not this one's.
             let _ = crate::plugin::v4_support::take_command_status(process.id());
-            match process.begin_dispatch(line, waker) {
-                Ok(Some(_)) => {}
-                // No V4 connection after all, or it failed to start: the
-                // waiting dispatch handles and reports it.
-                Ok(None) | Err(_) => return None,
+            let begun = match start {
+                RunStart::Line => process.begin_dispatch(command, waker),
+                RunStart::Values(values) => process.begin_run(command, values, waker),
+            };
+            match begun {
+                Ok(_) => {}
+                // It failed to start: the waiting dispatch handles and
+                // reports it.
+                Err(_) => return None,
             }
             self.plugins.plugin_run = Some(PluginRun {
-                label: verb(line).to_ascii_uppercase(),
-                line: line.to_string(),
+                label: verb(command).to_ascii_uppercase(),
+                line: command.to_string(),
                 plugin_id: process.id().to_string(),
                 process: Some(process),
                 tab_id: self.tabs[tab].id,
@@ -127,7 +182,6 @@ impl OpenCADStudio {
                 then: None,
             });
             Some(Task::run(wakes, |()| Message::Plugin(PluginMsg::RunWake)))
-        }
     }
 
     /// Whether a plugin command runs beside the window.

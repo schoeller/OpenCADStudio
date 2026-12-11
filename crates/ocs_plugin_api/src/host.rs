@@ -1342,6 +1342,23 @@ pub trait BuiltinPlugin: Send + Sync {
     fn ribbon(&self) -> Box<dyn CadModule>;
     fn dispatch(&self, host: &mut dyn HostApi, cmd: &str) -> bool;
 
+    /// Run the command `command` of the plugin with typed `values` beside it
+    /// (API v65): the step [`CommandStep::Run`] of one of the plugin's
+    /// commands ends with them. `values` are the answers of the dialog as the
+    /// host collected them, keyed by control id. The default drops the values
+    /// and runs `command` as [`Self::dispatch`] would, so a plugin that never
+    /// ends with `Run` needs no change: the host sends the values only because
+    /// the plugin asked for them.
+    fn run(
+        &self,
+        host: &mut dyn HostApi,
+        command: &str,
+        values: &std::collections::HashMap<String, crate::dialog::DialogValue>,
+    ) -> bool {
+        let _ = values;
+        self.dispatch(host, command)
+    }
+
     /// Long-running REPL code execution (API v4). The plugin may start the
     /// work on another thread and call `respond` when finished; the runner
     /// will forward the result to the host. The supplied `host` is the active
@@ -2066,6 +2083,16 @@ pub enum CommandStep {
     CommitManyAndEnd(Vec<EntityType>),
     /// End the command and dispatch a command string to the host command line.
     Dispatch(String),
+    /// v65: end the command and have the plugin run `command` with `values`,
+    /// the typed answers of the dialog the command showed, handed over as
+    /// they are (see [`BuiltinPlugin::run`]). Nothing is put on the command
+    /// line, so a value is never formatted and parsed again on the way, and a
+    /// text keeps its spaces and quotes. A step a host predating v65 cannot
+    /// decode, so a plugin that ends with it declares v65.
+    Run {
+        command: String,
+        values: std::collections::HashMap<String, crate::dialog::DialogValue>,
+    },
 }
 
 /// Export a `BuiltinPlugin` from a `cdylib` so the host can load it at runtime.

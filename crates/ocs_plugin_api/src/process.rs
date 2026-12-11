@@ -514,7 +514,11 @@ fn base_max_floor(base: Duration, kind: &'static str) -> Duration {
         | "GetRibbonTabs"
         | "GetRibbonTitle"
         | "GetDeclarations" => Duration::from_secs(5),
-        "Dispatch" | "CustomGripSettle" | "DoubleClick" | "ContextMenu" => Duration::from_secs(10),
+        "Dispatch"
+        | "Run"
+        | "CustomGripSettle"
+        | "DoubleClick"
+        | "ContextMenu" => Duration::from_secs(10),
         "InteractiveEvent" | "GetPrompt" | "NeedsEntityPick" | "CustomGripBegin"
         | "CustomGripCancel" => Duration::from_secs(2),
         "CursorMove" | "CustomGripMove" => Duration::from_millis(500),
@@ -568,6 +572,7 @@ pub(crate) fn request_kind(req: &HostRequest) -> &'static str {
         HostRequest::GetDeclarations => "GetDeclarations",
         HostRequest::GetRibbonTitle => "GetRibbonTitle",
         HostRequest::Dispatch { .. } => "Dispatch",
+        HostRequest::Run { .. } => "Run",
         HostRequest::InteractiveEvent { .. } => "InteractiveEvent",
         HostRequest::GetPrompt { .. } => "GetPrompt",
         HostRequest::NeedsEntityPick { .. } => "NeedsEntityPick",
@@ -1125,14 +1130,47 @@ impl PluginProcess {
         on_start_interactive: &mut dyn FnMut(u64),
     ) -> Result<bool, PluginError> {
         vlog!("[plugin] dispatching {cmd}");
+        let result = self.request_bool(
+            host,
+            HostRequest::Dispatch {
+                cmd: cmd.to_string(),
+            },
+            on_start_interactive,
+        );
+        vlog!("[plugin] dispatch {cmd} result: {result:?}");
+        result
+    }
+
+    /// [`Self::dispatch`] for a command with typed values beside it (API
+    /// v65): the host waiting for the plugin's answer, as a dispatch does.
+    pub fn run(
+        &self,
+        host: &mut dyn HostApi,
+        command: &str,
+        values: &std::collections::HashMap<String, crate::dialog::DialogValue>,
+        on_start_interactive: &mut dyn FnMut(u64),
+    ) -> Result<bool, PluginError> {
+        self.request_bool(
+            host,
+            HostRequest::Run {
+                command: command.to_string(),
+                values: values.clone(),
+            },
+            on_start_interactive,
+        )
+    }
+
+    /// One request answered with whether the plugin took it, over the V4
+    /// connection or a plain one.
+    fn request_bool(
+        &self,
+        host: &mut dyn HostApi,
+        request: HostRequest,
+        on_start_interactive: &mut dyn FnMut(u64),
+    ) -> Result<bool, PluginError> {
+        let request_name = request_kind(&request);
         let result = if let Some(v4) = &self.v4 {
-            match v4.call(
-                host,
-                HostRequest::Dispatch {
-                    cmd: cmd.to_string(),
-                },
-                on_start_interactive,
-            )? {
+            match v4.call(host, request, on_start_interactive)? {
                 HostResponse::Bool(b) => Ok(b),
                 other => Err(PluginError::UnexpectedResponse(Box::new(other))),
             }
@@ -1142,16 +1180,14 @@ impl PluginProcess {
                 &self.child,
                 host,
                 &self.id,
-                HostRequest::Dispatch {
-                    cmd: cmd.to_string(),
-                },
+                request,
                 on_start_interactive,
             )? {
                 HostResponse::Bool(b) => Ok(b),
                 other => Err(PluginError::UnexpectedResponse(Box::new(other))),
             }
         };
-        vlog!("[plugin] dispatch {cmd} result: {result:?}");
+        vlog!("[plugin] {request_name} result: {result:?}");
         result
     }
 
@@ -1733,6 +1769,22 @@ impl PluginProcess {
         vlog!("[plugin] dispatching {cmd} without waiting");
         match &self.v4 {
             Some(v4) => v4.begin_dispatch(cmd, waker).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// [`Self::begin_dispatch`] for a command with typed values beside it
+    /// (API v65); [`Self::poll_dispatch`] collects its answer.
+    #[allow(clippy::result_large_err)]
+    pub fn begin_run(
+        &self,
+        command: &str,
+        values: std::collections::HashMap<String, crate::dialog::DialogValue>,
+        waker: DispatchWaker,
+    ) -> Result<Option<u64>, PluginError> {
+        vlog!("[plugin] running {command} with values, without waiting");
+        match &self.v4 {
+            Some(v4) => v4.begin_run(command, values, waker).map(Some),
             None => Ok(None),
         }
     }
