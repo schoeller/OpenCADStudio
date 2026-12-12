@@ -894,7 +894,67 @@ pub struct DocumentDeltaSnapshot {
     pub generation: u64,
 }
 
+/// A press on a row of a host-paged table (API v65): what the action of a
+/// [`HostNotification::PanelAction`] for the table names, read once for every
+/// plugin. The host sends a single click on the key cell of a row as the
+/// action `select` and a double click as `activate`, with the row object's
+/// reference and kind as text fields `ref` and `kind`; a plugin compares no
+/// texts for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowAction {
+    pub panel_id: String,
+    /// One click or a double click.
+    pub press: RowPress,
+    /// The row object's reference (an object's handle text), as the host sent it.
+    pub reference: String,
+    /// The kind id of the row object.
+    pub kind: String,
+}
+
+/// The press of a row of a host-paged table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowPress {
+    /// A single click on the row's key cell.
+    Select,
+    /// A double click on it.
+    Activate,
+}
+
 impl HostNotification {
+    /// The row action the notification is for the panel `panel_id`: a
+    /// `PanelAction` of the host-paged tables (action `select` or `activate`
+    /// whose fields name `ref` and `kind` as text). `None` for any other
+    /// notification or action.
+    pub fn row_action(&self, panel_id: &str) -> Option<RowAction> {
+        let Self::PanelAction {
+            panel_id: id,
+            action,
+            value: Some(crate::dialog::DialogValue::Fields(fields)),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if id != panel_id {
+            return None;
+        }
+        let press = match action.as_str() {
+            "select" => RowPress::Select,
+            "activate" => RowPress::Activate,
+            _ => return None,
+        };
+        let text = |name: &str| match fields.get(name) {
+            Some(crate::dialog::DialogValue::Text(text)) => Some(text.clone()),
+            _ => None,
+        };
+        Some(RowAction {
+            panel_id: panel_id.to_owned(),
+            press,
+            reference: text("ref")?,
+            kind: text("kind")?,
+        })
+    }
+
     /// The tab of the drawing a notification names; `None` for one that
     /// concerns the application rather than one drawing (API v65). The ids
     /// are the ones [`HostApi::tab_id`] names.
@@ -4379,7 +4439,7 @@ mod tests {
 
 #[cfg(test)]
 mod notification_tab_tests {
-    use super::HostNotification;
+    use super::{HostNotification, RowAction, RowPress};
 
     /// The notifications that concern one drawing name its tab; the ones
     /// that concern the application name none.
@@ -4406,6 +4466,34 @@ mod notification_tab_tests {
         assert_eq!(HostNotification::DocumentOpened { tab_id: 3 }.tab(), Some(3));
         assert_eq!(HostNotification::DocumentTabClosed { tab_id: 3 }.tab(), Some(3));
         assert_eq!(HostNotification::TabActivated { tab_id: 5 }.tab(), Some(5));
+        let values = |reference: &str, kind: &str| {
+            std::collections::HashMap::from([
+                ("ref".to_owned(), crate::dialog::DialogValue::Text(reference.to_owned())),
+                ("kind".to_owned(), crate::dialog::DialogValue::Text(kind.to_owned())),
+            ])
+        };
+        let click = HostNotification::PanelAction {
+            panel_id: "civpt.points".to_owned(),
+            control_id: "points".to_owned(),
+            action: "select".to_owned(),
+            value: Some(crate::dialog::DialogValue::Fields(values("B3", "cogo_point"))),
+        };
+        assert_eq!(
+            click.row_action("civpt.points"),
+            Some(RowAction {
+                panel_id: "civpt.points".to_owned(),
+                press: RowPress::Select,
+                reference: "B3".to_owned(),
+                kind: "cogo_point".to_owned(),
+            })
+        );
+        assert!(click.row_action("another.panel").is_none());
+        assert!(HostNotification::Cancel.row_action("civpt.points").is_none());
+        let mut other = click.clone();
+        if let HostNotification::PanelAction { action, .. } = &mut other {
+            *action = "change".to_owned();
+        }
+        assert!(other.row_action("civpt.points").is_none(), "another action is no row press");
         assert_eq!(HostNotification::Cancel.tab(), None);
         assert_eq!(HostNotification::InputLine { line: "LINE".to_owned() }.tab(), None);
     }

@@ -401,6 +401,10 @@
 /// callback taking the values. A dialog's answers reach the plugin as they
 /// were typed. A step ending with `Run` is one a host predating v65 cannot
 /// decode, so a plugin that ends one declares v65.
+/// v65 also adds `HostNotification::row_action` with `RowAction` and
+/// `RowPress`: the action of a host-paged table's row (a click, a double
+/// click) and the row object's reference and kind, read once for every plugin.
+/// No wire change.
 pub const API_VERSION: u32 = 65;
 
 /// Oldest plugin API major the current host still loads. This keeps previously
